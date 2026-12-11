@@ -1,8 +1,8 @@
 //! Per-user GPG home + passphrase map + optional KEK wrapping (convenience custody).
 
 use aes_gcm::{
-    aead::{Aead, KeyInit},
     Aes256Gcm, Nonce,
+    aead::{Aead, KeyInit},
 };
 use once_cell::sync::Lazy;
 use sha2::{Digest, Sha256};
@@ -11,18 +11,49 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use zeroize::Zeroize;
 
+/// Unlocked passphrase held in RAM, with an optional absolute deadline.
+pub struct VaultKey {
+    passphrase: Vec<u8>,
+    expires_at: Option<Instant>,
+}
+
+impl Drop for VaultKey {
+    fn drop(&mut self) {
+        self.passphrase.zeroize();
+    }
+}
+
 /// In-memory passphrases keyed by vault id (`""` = legacy single-tenant).
-pub static VAULT_KEYS: Lazy<Mutex<HashMap<String, Vec<u8>>>> =
+pub static VAULT_KEYS: Lazy<Mutex<HashMap<String, VaultKey>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
+
+/// `TALOS_UNLOCK_TTL_SECS`: seconds an unlocked vault stays in RAM before the bunker
+/// seals it again on its own. `0` / unset / invalid = no expiry (pre-1.3 behaviour).
+pub fn unlock_ttl() -> Option<Duration> {
+    env::var("TALOS_UNLOCK_TTL_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|s| *s > 0)
+        .map(Duration::from_secs)
+}
+
+/// Drop (and zeroize) keys whose deadline passed. Caller holds the lock.
+fn purge_expired(map: &mut HashMap<String, VaultKey>, now: Instant) {
+    map.retain(|_, k| k.expires_at.map_or(true, |t| t > now));
+}
 
 /// Deployment KEK for convenience mode (operator-unsealed).
 pub static OPERATOR_KEK: Lazy<Mutex<Option<[u8; 32]>>> = Lazy::new(|| Mutex::new(None));
 
 pub fn multiuser_enabled() -> bool {
     matches!(
-        env::var("MULTIUSER").unwrap_or_else(|_| "true".to_string()).to_lowercase().as_str(),
+        env::var("MULTIUSER")
+            .unwrap_or_else(|_| "true".to_string())
+            .to_lowercase()
+            .as_str(),
         "1" | "true" | "yes"
     )
 }
@@ -121,10 +152,7 @@ pub fn operator_unseal(kek_passphrase: &str) -> Result<(), String> {
 }
 
 pub fn operator_sealed() -> bool {
-    OPERATOR_KEK
-        .lock()
-        .map(|g| g.is_none())
-        .unwrap_or(true)
+    OPERATOR_KEK.lock().map(|g| g.is_none()).unwrap_or(true)
 }
 
 pub fn wrap_and_store_passphrase(user_sub: &str, passphrase: &[u8]) -> Result<(), String> {
@@ -174,29 +202,106 @@ pub fn has_wrapped_key(user_sub: &str) -> bool {
 }
 
 pub fn set_vault_key(vid: &str, passphrase: Vec<u8>) -> Result<(), String> {
+    set_vault_key_with_ttl(vid, passphrase, unlock_ttl())
+}
+
+pub fn set_vault_key_with_ttl(
+    vid: &str,
+    passphrase: Vec<u8>,
+    ttl: Option<Duration>,
+) -> Result<(), String> {
     let mut guard = VAULT_KEYS.lock().map_err(|_| "lock failed")?;
-    guard.insert(vid.to_string(), passphrase);
+    let expires_at = ttl.map(|d| Instant::now() + d);
+    // Replacing drops (and zeroizes) the previous key.
+    guard.insert(
+        vid.to_string(),
+        VaultKey {
+            passphrase,
+            expires_at,
+        },
+    );
     Ok(())
 }
 
+/// Seal one vault: remove its passphrase from RAM (zeroized on drop).
 pub fn clear_vault_key(vid: &str) {
     if let Ok(mut guard) = VAULT_KEYS.lock() {
-        if let Some(mut v) = guard.remove(vid) {
-            v.zeroize();
-        }
+        guard.remove(vid);
     }
 }
 
 pub fn get_vault_key(vid: &str) -> Option<Vec<u8>> {
-    VAULT_KEYS
-        .lock()
-        .ok()
-        .and_then(|g| g.get(vid).cloned())
+    let mut guard = VAULT_KEYS.lock().ok()?;
+    purge_expired(&mut guard, Instant::now());
+    guard.get(vid).map(|k| k.passphrase.clone())
 }
 
 pub fn is_unsealed(vid: &str) -> bool {
-    VAULT_KEYS
-        .lock()
-        .map(|g| g.contains_key(vid))
-        .unwrap_or(false)
+    match VAULT_KEYS.lock() {
+        Ok(mut guard) => {
+            purge_expired(&mut guard, Instant::now());
+            guard.contains_key(vid)
+        }
+        Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod ttl_tests {
+    use super::*;
+
+    // Each test uses its own vault id: VAULT_KEYS is process-global and tests run in parallel.
+
+    #[test]
+    fn key_without_ttl_stays_unsealed() {
+        set_vault_key_with_ttl("t-no-ttl", b"pw".to_vec(), None).unwrap();
+        assert!(is_unsealed("t-no-ttl"));
+        assert_eq!(get_vault_key("t-no-ttl").as_deref(), Some(&b"pw"[..]));
+    }
+
+    #[test]
+    fn key_with_future_ttl_is_unsealed() {
+        set_vault_key_with_ttl("t-future", b"pw".to_vec(), Some(Duration::from_secs(3600)))
+            .unwrap();
+        assert!(is_unsealed("t-future"));
+    }
+
+    #[test]
+    fn expired_key_seals_itself() {
+        set_vault_key_with_ttl("t-expired", b"pw".to_vec(), Some(Duration::from_millis(1)))
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(!is_unsealed("t-expired"));
+        assert!(get_vault_key("t-expired").is_none());
+    }
+
+    #[test]
+    fn manual_seal_removes_key() {
+        set_vault_key_with_ttl("t-seal", b"pw".to_vec(), None).unwrap();
+        clear_vault_key("t-seal");
+        assert!(!is_unsealed("t-seal"));
+        assert!(get_vault_key("t-seal").is_none());
+    }
+
+    #[test]
+    fn sealing_one_vault_keeps_the_others() {
+        set_vault_key_with_ttl("t-a", b"a".to_vec(), None).unwrap();
+        set_vault_key_with_ttl("t-b", b"b".to_vec(), None).unwrap();
+        clear_vault_key("t-a");
+        assert!(!is_unsealed("t-a"));
+        assert!(is_unsealed("t-b"));
+    }
+
+    #[test]
+    fn ttl_env_parsing() {
+        // Only this test touches the variable.
+        unsafe { env::set_var("TALOS_UNLOCK_TTL_SECS", "900") };
+        assert_eq!(unlock_ttl(), Some(Duration::from_secs(900)));
+        unsafe { env::set_var("TALOS_UNLOCK_TTL_SECS", "0") };
+        assert_eq!(unlock_ttl(), None);
+        unsafe { env::set_var("TALOS_UNLOCK_TTL_SECS", "abc") };
+        assert_eq!(unlock_ttl(), None);
+        unsafe { env::remove_var("TALOS_UNLOCK_TTL_SECS") };
+        assert_eq!(unlock_ttl(), None);
+    }
 }

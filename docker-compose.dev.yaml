@@ -17,6 +17,7 @@ services:
       - DATABASE_URL=sqlite:/data/talos.db
       - MULTIUSER=${MULTIUSER:-true}
       - TALOS_CUSTODY_MODE=${TALOS_CUSTODY_MODE:-strict}
+      - TALOS_TRUSTED_DEVICE_MAX_DAYS=${TALOS_TRUSTED_DEVICE_MAX_DAYS:-30}
       - OIDC_ISSUER=${OIDC_ISSUER:-http://localhost:8080/realms/talos}
       - OIDC_ISSUER_INTERNAL=${OIDC_ISSUER_INTERNAL:-http://keycloak:8080/realms/talos}
       - OIDC_CLIENT_ID=${OIDC_CLIENT_ID:-talos-web}
@@ -47,6 +48,7 @@ services:
       - SHARED_SECRET=${SHARED_SECRET:-talos_dev_secret}
       - MULTIUSER=${MULTIUSER:-true}
       - TALOS_CUSTODY_MODE=${TALOS_CUSTODY_MODE:-strict}
+      - TALOS_UNLOCK_TTL_SECS=${TALOS_UNLOCK_TTL_SECS:-0}
       - GNUPG_USERS_DIR=/home/talos/.gnupg-users
       - WRAPPED_KEYS_DIR=/home/talos/.talos-wrapped
     volumes:
