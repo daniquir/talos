@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- Extension: focusing a login field no longer opens the unlock dialog while the vault is sealed. That dialog appears only after clicking the Talos field icon; unlocked suggestions still open on focus.
+
 ## [1.2.7] - 2026-12-11
 
 Patch: `talos-bunker` reports **healthy** in Docker. Deploy **`kandacloud/talos:1.2.7-{web,storage,bunker}`**, bump `TALOS_VERSION=1.2.7` and point the bunker healthcheck at `http://localhost:5000/health` (see `docker-compose.prod.yaml`).

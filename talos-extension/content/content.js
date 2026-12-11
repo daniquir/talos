@@ -594,7 +594,7 @@ function attachButton(fieldInput) {
   fieldInput.addEventListener("focus", () => {
     activeField = fieldInput;
     schedulePositions();
-    openMenu(fieldInput);
+    openMenu(fieldInput, { showLocked: false });
   });
 
   btn.addEventListener("pointerdown", (e) => {
@@ -639,7 +639,7 @@ function isEventFromTalosUi(e) {
   return false;
 }
 
-async function openMenu(fieldInput) {
+async function openMenu(fieldInput, { showLocked = true } = {}) {
   ensureUi();
   if (fieldInput && !tracked.has(fieldInput)) {
     const isPwd = (fieldInput.type || "").toLowerCase() === "password";
@@ -652,9 +652,11 @@ async function openMenu(fieldInput) {
   suppressOutsideCloseUntil = Date.now() + 1000;
   menuOpenFor = fieldInput;
   schedulePositions();
-  menuEl.hidden = false;
-  positionMenu(fieldInput);
-  menuEl.innerHTML = `<div class="head"><span>talos-vault</span><span>…</span></div><p class="hint">${escapeHtml(t("ext_scanning"))}</p>`;
+  if (showLocked) {
+    menuEl.hidden = false;
+    positionMenu(fieldInput);
+    menuEl.innerHTML = `<div class="head"><span>talos-vault</span><span>…</span></div><p class="hint">${escapeHtml(t("ext_scanning"))}</p>`;
+  }
 
   try {
     const data = await send("MATCH", { host: location.host });
@@ -665,6 +667,11 @@ async function openMenu(fieldInput) {
     btn.classList.toggle("has-match", unlocked && matches.length > 0);
 
     if (!unlocked || data.needsUnlock) {
+      if (!showLocked) {
+        closeMenu();
+        return;
+      }
+      menuEl.hidden = false;
       menuEl.innerHTML = `
         <div class="head"><span>talos-vault</span><span>${escapeHtml(t("ext_sealed"))}</span></div>
         <p class="hint">${escapeHtml(t("ext_unlock_in_popup"))}</p>
@@ -686,6 +693,7 @@ async function openMenu(fieldInput) {
       return;
     }
 
+    menuEl.hidden = false;
     if (!matches.length) {
       menuEl.innerHTML = `<div class="head"><span>talos-vault</span></div><p class="empty">${escapeHtml(t("ext_no_creds_site"))}</p>`;
       positionMenu(fieldInput);
@@ -740,6 +748,11 @@ async function openMenu(fieldInput) {
       });
     });
   } catch (err) {
+    if (!showLocked) {
+      closeMenu();
+      return;
+    }
+    menuEl.hidden = false;
     menuEl.innerHTML = `<div class="head"><span>talos-vault</span></div><p class="err">${escapeHtml(err.message)}</p>`;
   }
 }

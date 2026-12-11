@@ -11,7 +11,7 @@ WebExtension (Chrome / Firefox / Edge, Manifest V3) for your self-hosted TALOS v
 - Configurable Talos server URL (Options page) — **HTTPS required** except localhost
 - Match / suggest credentials **only while unlocked** (`GET /api/match` requires Bearer)
 - Toolbar badge with credential count for the current site (unlocked sessions only)
-- Inline form UI on username/email and password fields (including stepped logins)
+- Inline form UI on username/email and password fields (including stepped logins); while sealed, the unlock prompt opens only from the Talos field icon, never merely from focusing a field
 - **Master key only in the extension popup** — never typed on third-party pages
 - Optional: keep Bearer in `storage.session` until the browser closes
 - **Auto-lock** after idle (default **15** minutes; 5 / 15 / 30 or off)
