@@ -21,7 +21,7 @@ WebExtension (Chrome / Firefox / Edge, Manifest V3) for your self-hosted TALOS v
 - One-click autofill; keyboard shortcut to fill the primary match (unlocks via popup if locked)
 - Context menu: **Fill with talos-vault…** on editable fields
 - Content scripts in **all frames**; scans **open shadow roots**
-- Save / Update capture after submit or navigation
+- Save / Update capture after submit or navigation for user/password, password-only and token/API-key forms; OTP, registration and unrelated forms are excluded. Unchanged credentials are ignored
 - Open vault web UI from the popup
 - i18n EN/ES shared via `GET/PUT /api/settings`
 

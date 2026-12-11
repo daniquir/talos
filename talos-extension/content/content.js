@@ -233,6 +233,35 @@ function findFillableInputs(root = document) {
   return out;
 }
 
+function classifyCredentialForm(scope = document) {
+  const inputs = queryInputs(scope, "input").filter((el) => isVisible(el));
+  const passwords = inputs.filter((el) => el.type === "password" && !isOtpOrPinBox(el));
+  const currentPasswords = passwords.filter((el) => {
+    const ac = (el.autocomplete || "").toLowerCase();
+    return ac !== "new-password" && !/new.?pass|confirm|repeat|current.?pass.?change|reset/.test(fieldHints(el));
+  });
+  const usernames = inputs.filter((el) => isUsernameLike(el, passwords.length > 0));
+  const tokenField = inputs.find((el) => {
+    if (!["text", "password", "url"].includes((el.type || "text").toLowerCase())) return false;
+    if (isOtpOrPinBox(el)) return false;
+    const hints = fieldHints(el);
+    return /api[_-]?key|access[_-]?token|auth[_-]?token|bearer|client[_-]?secret|secret[_-]?key|private[_-]?token|\btoken\b/.test(hints)
+      && !/csrf|xsrf|nonce|captcha|one.?time|otp|totp|verif/.test(hints);
+  });
+
+  if (tokenField && !usernames.length) return { kind: "token", secretField: tokenField, userField: null };
+  if (currentPasswords.length && usernames.length) {
+    return { kind: "user_pass", secretField: currentPasswords[currentPasswords.length - 1], userField: usernames[0] };
+  }
+  if (currentPasswords.length === 1) {
+    const ac = (currentPasswords[0].autocomplete || "").toLowerCase();
+    if (ac === "current-password" || isLoginPageContext()) {
+      return { kind: "password", secretField: currentPasswords[0], userField: null };
+    }
+  }
+  return null;
+}
+
 function findUsernameInputNear(anchor) {
   const form = anchor?.form;
   const scope = form || document;
@@ -996,6 +1025,7 @@ globalThis.talosContentApi = {
   findUsernameInputNear,
   findUsernameInputs,
   fillCredentials,
+  classifyCredentialForm,
   openMenu,
   isOnVaultOrigin,
   get shadow() {
