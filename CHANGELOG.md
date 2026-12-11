@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- Bunker: new anonymous `GET /health` (200, `{"status":"ok"}`, no seal state or user data). Docker healthchecks in `docker-compose.yaml` and `docker-compose.prod.yaml` now probe `/health` instead of `/process` (POST-only, so the probe always got 405 and `talos-bunker` was reported **unhealthy** even when working).
+
 ## [1.2.6] - 2026-10-01
 
 Patch: Base64-looking passwords no longer corrupt on save; multi-value secrets (space-separated shares) reveal with per-value copy. Deploy **`kandacloud/talos:1.2.6-{web,storage,bunker}`** and bump `TALOS_VERSION=1.2.6`. Reload web UI (and extension package if you use the zip). Critical for Vault unseal keys stored in TALOS.

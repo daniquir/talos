@@ -88,7 +88,7 @@ docker compose -f docker-compose.prod.yaml --env-file .env.prod pull
 docker compose -f docker-compose.prod.yaml --env-file .env.prod up -d --no-build
 ```
 
-Bunker health may look **unhealthy** until you unlock a vault. That is normal (`SEALED`).
+Bunker health (`GET /health`) only says the process is up: it reports **healthy** whether the vault is sealed or not. Seal state is shown in the web UI after login.
 
 ## 5. First login
 
