@@ -23,48 +23,6 @@
   let door = null;
   let selectedFolder = "";
 
-  function isCcOrOtpPassword(el) {
-    const ac = (el.autocomplete || "").toLowerCase();
-    if (ac.includes("cc-") || ac === "one-time-code") return true;
-    const hints = `${el.name || ""} ${el.id || ""} ${el.placeholder || ""}`.toLowerCase();
-    return /otp|totp|one.?time|verif|cvv|cvc|card.?number|ccnum/.test(hints);
-  }
-
-  function pickPassword(scope) {
-    const passwords = Array.from(scope.querySelectorAll('input[type="password"]')).filter((el) => {
-      if (!el || el.disabled) return false;
-      if (isCcOrOtpPassword(el)) return false;
-      return String(el.value || "").length >= 2;
-    });
-    if (!passwords.length) return null;
-    const neu = passwords.find((el) => (el.autocomplete || "").toLowerCase() === "new-password");
-    if (neu) return neu;
-    // Prefer last password field (confirm / new) when several exist.
-    return passwords[passwords.length - 1];
-  }
-
-  function pickUsername(scope, pwdEl) {
-    if (typeof findUsernameInputNear === "function" && pwdEl) {
-      const near = findUsernameInputNear(pwdEl);
-      if (near?.value?.trim()) return near;
-    }
-    if (typeof findUsernameInputs === "function") {
-      const all = findUsernameInputs(scope);
-      const withVal = all.find((el) => el.value && el.value.trim());
-      if (withVal) return withVal;
-      return all[0] || null;
-    }
-    return null;
-  }
-
-  function fieldsTouched(scope) {
-    const inputs = Array.from(scope.querySelectorAll("input")).filter((el) => {
-      const t = (el.type || "text").toLowerCase();
-      return t === "password" || t === "text" || t === "email" || t === "tel";
-    });
-    return inputs.some((el) => el.dataset.talosTouched === "1");
-  }
-
   function markTouched(e) {
     if (!e.isTrusted) return;
     const el = e.target;
@@ -76,15 +34,17 @@
   document.addEventListener("change", markTouched, true);
 
   function captureFromScope(scope) {
-    const pwdEl = pickPassword(scope);
-    if (!pwdEl) return null;
-    if (!fieldsTouched(scope) && pwdEl.dataset.talosTouched !== "1") return null;
-    const userEl = pickUsername(scope, pwdEl);
-    const password = String(pwdEl.value || "");
+    const classified = globalThis.talosContentApi?.classifyCredentialForm?.(scope);
+    if (!classified) return null;
+    const secretEl = classified.secretField;
+    if (!secretEl || secretEl.dataset.talosTouched !== "1") return null;
+    const password = String(secretEl.value || "");
     if (password.length < 2) return null;
+    const userEl = classified.userField;
     return {
       username: String(userEl?.value || "").trim(),
       password,
+      credentialKind: classified.kind,
       url: location.href.split("#")[0],
       host: location.host,
       touched: true,
@@ -124,6 +84,7 @@
           type: "STASH_CAPTURE",
           username: pending.username,
           password: pending.password,
+          credentialKind: pending.credentialKind,
           url: pending.url,
           host: pending.host,
         });
@@ -147,6 +108,7 @@
       pending = {
         username: data.username || "",
         password: data.password,
+        credentialKind: data.credentialKind || "user_pass",
         url: data.url || location.href,
         host: data.host || location.host,
         touched: true,
@@ -178,12 +140,14 @@
         host: capture.host,
         username: capture.username,
         password: capture.password,
+        credentialKind: capture.credentialKind,
         url: capture.url,
       });
       if (offer.kind === "ignored") {
         pending = null;
         return;
       }
+      if (!capture.username && offer.username) capture.username = offer.username;
       showDoorhanger(capture, offer);
     } catch (err) {
       console.warn("[talos] capture offer failed", err);
@@ -552,6 +516,7 @@
           const again = await send("CAPTURE_OFFER", {
             host: capture.host,
             username,
+            credentialKind: capture.credentialKind,
           });
           if (again.kind === "update") {
             await runUpdate(capture, again, btnSave, showErr);

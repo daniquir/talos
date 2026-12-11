@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Extension capture classifies user/password, password-only and token/API-key forms. OTP, registration, contact/search and CSRF-like forms are excluded. Password-only and token records use a stable per-host identity so existing entries update only when their contents differ.
+
 ## [1.2.7] - 2026-12-11
 
 Patch: `talos-bunker` reports **healthy** in Docker. Deploy **`kandacloud/talos:1.2.7-{web,storage,bunker}`**, bump `TALOS_VERSION=1.2.7` and point the bunker healthcheck at `http://localhost:5000/health` (see `docker-compose.prod.yaml`).
