@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.2.7] - 2026-12-11
+
+Patch: `talos-bunker` reports **healthy** in Docker. Deploy **`kandacloud/talos:1.2.7-{web,storage,bunker}`**, bump `TALOS_VERSION=1.2.7` and point the bunker healthcheck at `http://localhost:5000/health` (see `docker-compose.prod.yaml`).
+
 ### Fixed
 - Bunker: new anonymous `GET /health` (200, `{"status":"ok"}`, no seal state or user data). Docker healthchecks in `docker-compose.yaml` and `docker-compose.prod.yaml` now probe `/health` instead of `/process` (POST-only, so the probe always got 405 and `talos-bunker` was reported **unhealthy** even when working).
 
