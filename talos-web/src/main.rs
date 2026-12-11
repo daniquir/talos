@@ -5,6 +5,7 @@ mod state;
 mod settings;
 mod oidc;
 mod user_proxy;
+mod trusted_devices;
 
 use axum::{routing::{get, post, put}, Router, middleware};
 use tower_sessions::{Expiry, MemoryStore, SessionManagerLayer};
@@ -18,6 +19,7 @@ use crate::db::init_db;
 use crate::auth::{
     get_auth_status, login, logout, require_auth, require_setup_identity, proxy_import_key,
     proxy_backup_key, issue_token, issue_token_oidc, oidc_login, oidc_callback, operator_unseal,
+    device_resume, list_devices, revoke_devices, seal_vault,
 };
 use crate::settings::{ensure_settings_schema, get_settings, put_settings};
 use crate::state::AppState;
@@ -27,6 +29,7 @@ use crate::oidc::{JwksCache, OidcConfig};
 async fn main() {
     let pool = init_db().await;
     ensure_settings_schema(&pool).await;
+    crate::trusted_devices::ensure_schema(&pool).await;
 
     let oidc = OidcConfig::from_env();
     if oidc.enabled {
@@ -74,6 +77,7 @@ async fn main() {
         .route("/api/settings", put(put_settings))
         .route("/api/auth/operator/unseal", post(operator_unseal))
         .route("/api/auth/backup-key", get(proxy_backup_key))
+        .route("/api/auth/seal", post(seal_vault))
         .route_layer(middleware::from_fn_with_state(app_state.clone(), require_auth));
 
     // Vault genesis (first key / import): OIDC identity required when enabled; vault may still be locked.
@@ -88,6 +92,9 @@ async fn main() {
         .route("/api/auth/token", post(issue_token))
         .route("/api/auth/token/oidc", post(issue_token_oidc))
         .route("/api/auth/logout", post(logout))
+        .route("/api/auth/device/resume", post(device_resume))
+        .route("/api/auth/devices", get(list_devices))
+        .route("/api/auth/devices/revoke", post(revoke_devices))
         .route("/api/auth/oidc/login", get(oidc_login))
         .route("/api/auth/oidc/callback", get(oidc_callback))
         .route("/api/version", get(get_version))

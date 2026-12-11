@@ -1165,6 +1165,30 @@ pub async fn unlock_wrapped(headers: HeaderMap) -> Result<impl IntoResponse, Sta
     }
 }
 
+/// Seal the caller's vault in the bunker (drop its passphrase from RAM).
+pub async fn seal_bunker(headers: HeaderMap) -> Result<impl IntoResponse, StatusCode> {
+    let user = require_user_sub(&headers)?;
+    let bunker_url = env::var("BUNKER_URL").unwrap_or_else(|_| "http://talos-bunker:5000".to_string());
+    let shared_secret = env::var("SHARED_SECRET").unwrap_or_default();
+    let client = reqwest::Client::new();
+    let res = client.post(format!("{}/process", bunker_url))
+        .header("X-Talos-Auth", &shared_secret)
+        .json(&bunker_task("seal", String::new(), user.as_deref()))
+        .send().await;
+    match res {
+        Ok(r) if r.status().is_success() => {
+            let data: Value = r.json().await.unwrap_or_default();
+            if data["result"].as_str() == Some("VAULT_SEALED") {
+                log_audit_event("vault_seal", "success", "manual seal");
+                Ok((StatusCode::OK, Json(json!({"status": "sealed"}))))
+            } else {
+                Ok((StatusCode::BAD_GATEWAY, Json(json!({"error": "Seal failed"}))))
+            }
+        }
+        _ => Ok((StatusCode::BAD_GATEWAY, Json(json!({"error": "Bunker unreachable"})))),
+    }
+}
+
 pub async fn storage_health_check(headers: HeaderMap) -> Result<Json<Value>, StatusCode> {
     let user = extract_user_sub(&headers)?;
     let client = reqwest::Client::new();
@@ -1191,4 +1215,94 @@ pub async fn storage_health_check(headers: HeaderMap) -> Result<Json<Value>, Sta
         "bunker": bunker_status,
         "user_scoped": user.is_some(),
     })))
+}
+#[cfg(test)]
+mod seal_tests {
+    use super::*;
+    use crate::user_ctx::{sign_sub, HDR_USER_SIG, HDR_USER_SUB};
+    use axum::response::IntoResponse;
+    use wiremock::matchers::{body_partial_json, header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    // BUNKER_URL / SHARED_SECRET are process-global: run these one at a time.
+    static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    const SECRET: &str = "test-shared-secret-not-real";
+
+    fn signed_headers(sub: &str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(HDR_USER_SUB, sub.parse().unwrap());
+        h.insert(HDR_USER_SIG, sign_sub(sub).parse().unwrap());
+        h
+    }
+
+    async fn seal_status(headers: HeaderMap) -> StatusCode {
+        match seal_bunker(headers).await {
+            Ok(r) => r.into_response().status(),
+            Err(s) => s,
+        }
+    }
+
+    fn set_env(bunker: &str) {
+        unsafe {
+            env::set_var("SHARED_SECRET", SECRET);
+            env::set_var("BUNKER_URL", bunker);
+            env::set_var("MULTIUSER", "true");
+        }
+    }
+
+    #[tokio::test]
+    async fn seal_forwards_user_and_returns_ok() {
+        let _g = ENV_LOCK.lock().await;
+        let bunker = MockServer::start().await;
+        set_env(&bunker.uri());
+        Mock::given(method("POST"))
+            .and(path("/process"))
+            .and(header("X-Talos-Auth", SECRET))
+            .and(body_partial_json(json!({"mode": "seal", "user_sub": "user-1"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"result": "VAULT_SEALED"})))
+            .expect(1)
+            .mount(&bunker)
+            .await;
+        assert_eq!(seal_status(signed_headers("user-1")).await, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn seal_without_identity_is_rejected() {
+        let _g = ENV_LOCK.lock().await;
+        let bunker = MockServer::start().await;
+        set_env(&bunker.uri());
+        Mock::given(method("POST")).respond_with(ResponseTemplate::new(200)).expect(0).mount(&bunker).await;
+        assert_eq!(seal_status(HeaderMap::new()).await, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn seal_with_forged_signature_is_rejected() {
+        let _g = ENV_LOCK.lock().await;
+        let bunker = MockServer::start().await;
+        set_env(&bunker.uri());
+        Mock::given(method("POST")).respond_with(ResponseTemplate::new(200)).expect(0).mount(&bunker).await;
+        let mut h = HeaderMap::new();
+        h.insert(HDR_USER_SUB, "user-1".parse().unwrap());
+        h.insert(HDR_USER_SIG, "00".repeat(32).parse().unwrap());
+        assert_eq!(seal_status(h).await, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn seal_unexpected_bunker_answer_is_bad_gateway() {
+        let _g = ENV_LOCK.lock().await;
+        let bunker = MockServer::start().await;
+        set_env(&bunker.uri());
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"result": "ERROR_UNAUTHORIZED"})))
+            .mount(&bunker)
+            .await;
+        assert_eq!(seal_status(signed_headers("user-1")).await, StatusCode::BAD_GATEWAY);
+    }
+
+    #[tokio::test]
+    async fn seal_bunker_down_is_bad_gateway() {
+        let _g = ENV_LOCK.lock().await;
+        set_env("http://127.0.0.1:9");
+        assert_eq!(seal_status(signed_headers("user-1")).await, StatusCode::BAD_GATEWAY);
+    }
 }
