@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 - Web strict custody: optionally trust a browser for 1–365 days (`TALOS_TRUSTED_DEVICE_MAX_DAYS`, default 30; 0 disables). A valid Keycloak session and that browser's HttpOnly device key unlock the vault without re-entering the passphrase. Devices can be listed and revoked individually or all at once.
 - Web: **Seal now** removes the current user's vault key from bunker RAM and locks the web session.
 - Bunker: optional per-user unlock TTL (`TALOS_UNLOCK_TTL_SECS`, default 0 = no expiry); expired keys are zeroized and the vault is sealed again.
+- Extension capture classifies user/password, password-only and token/API-key forms. OTP, registration, contact/search and CSRF-like forms are excluded. Password-only and token records use a stable per-host identity so existing entries update only when their contents differ.
 
 ### Fixed
 - Storage: a wrong vault passphrase no longer stays in bunker RAM. The bunker stored it before the canary check, so the vault looked `UNSEALED` with a useless key (and an already-open vault lost its good key). Storage now seals the vault again when the check fails.
