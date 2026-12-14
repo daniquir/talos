@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-14
+
+Minor: trusted devices and manual sealing in strict custody, optional bunker unlock TTL, per-value reveal in the web viewer and smarter extension capture. Deploy **`kandacloud/talos:1.3.0-{web,storage,bunker}`** and bump `TALOS_VERSION=1.3.0`. New optional env vars have safe defaults in `docker-compose.prod.yaml`: `TALOS_TRUSTED_DEVICE_MAX_DAYS` (30; 0 disables) and `TALOS_UNLOCK_TTL_SECS` (0 = no expiry). Reload the web UI and update the extension.
+
 ### Added
 - Web strict custody: optionally trust a browser for 1–365 days (`TALOS_TRUSTED_DEVICE_MAX_DAYS`, default 30; 0 disables). A valid Keycloak session and that browser's HttpOnly device key unlock the vault without re-entering the passphrase. Devices can be listed and revoked individually or all at once.
 - Web: **Seal now** removes the current user's vault key from bunker RAM and locks the web session.
