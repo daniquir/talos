@@ -407,6 +407,11 @@ export const UI = {
      * - whitespace-separated tokens (Vault shares, etc.) when every part looks like a token
      * - otherwise a single value (passphrases with spaces stay intact)
      */
+    /** True when a decrypted secret is a multi-value list the card keeps expanded. */
+    keepsDecryptedValues(secret) {
+        return this.splitSecretValues(secret).length > 1;
+    },
+
     splitSecretValues(secret) {
         if (!secret) return [];
         const trimmed = secret.trim();
@@ -548,8 +553,11 @@ export const UI = {
             if (cachedSecret !== null) return cachedSecret;
             const fullData = await API.decrypt(path, true);
             const text = typeof fullData === 'string' ? fullData : String(fullData ?? '');
-            cachedSecret = text.split('\n')[0];
-            return cachedSecret;
+            const secret = text.split('\n')[0];
+            // Only a multi-value list stays in memory (it stays expanded with
+            // per-value controls). A single value is decrypted on every reveal.
+            if (this.keepsDecryptedValues(secret)) cachedSecret = secret;
+            return secret;
         };
 
         const renderMaskedValues = (secret) => {
@@ -568,7 +576,7 @@ export const UI = {
                 textEl.innerText = '••••••••••••';
                 let visible = false;
                 let timer = null;
-                const showOne = makeActionBtn('eye', t('reveal_hold'), (e) => {
+                const showOne = makeActionBtn('eye', t('reveal_value'), (e) => {
                     e.stopPropagation();
                     visible = !visible;
                     textEl.innerText = visible ? val : '••••••••••••';
@@ -583,7 +591,7 @@ export const UI = {
                     }
                 });
                 showOne.setAttribute('aria-pressed', 'false');
-                const copyOne = makeActionBtn('copy', t('copy_all'), async (e) => {
+                const copyOne = makeActionBtn('copy', t('copy_value'), async (e) => {
                     e.stopPropagation();
                     await navigator.clipboard.writeText(val);
                     flashOk(copyOne, 'copy');
