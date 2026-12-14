@@ -639,8 +639,13 @@ function isEventFromTalosUi(e) {
   return false;
 }
 
+let menuSeq = 0;
+
 async function openMenu(fieldInput, { showLocked = true } = {}) {
   ensureUi();
+  // A newer openMenu (e.g. an icon click right after focus) owns the menu;
+  // a late answer to an older call must not close or overwrite it.
+  const seq = ++menuSeq;
   if (fieldInput && !tracked.has(fieldInput)) {
     const isPwd = (fieldInput.type || "").toLowerCase() === "password";
     if (isPwd || isUsernameLike(fieldInput)) attachButton(fieldInput);
@@ -660,6 +665,7 @@ async function openMenu(fieldInput, { showLocked = true } = {}) {
 
   try {
     const data = await send("MATCH", { host: location.host });
+    if (seq !== menuSeq) return;
     if (menuOpenFor !== fieldInput) return;
     suppressOutsideCloseUntil = Date.now() + 600;
     const unlocked = Boolean(data.unlocked);
@@ -748,6 +754,7 @@ async function openMenu(fieldInput, { showLocked = true } = {}) {
       });
     });
   } catch (err) {
+    if (seq !== menuSeq) return;
     if (!showLocked) {
       closeMenu();
       return;

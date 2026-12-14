@@ -12,7 +12,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 - Storage: a wrong vault passphrase no longer stays in bunker RAM. The bunker stored it before the canary check, so the vault looked `UNSEALED` with a useless key (and an already-open vault lost its good key). Storage now seals the vault again when the check fails.
 - Web multi-value credentials stay expanded after decrypting. Every value starts masked and has independent reveal and copy buttons; the 1.5s timer hides only that value. Only multi-value lists stay decrypted in page memory; a single value is decrypted again on every reveal. Per-value buttons have their own labels. Covered by `node --test talos-web/tests/` in CI.
-- Extension: focusing a login field no longer opens the unlock dialog while the vault is sealed. That dialog appears only after clicking the Talos field icon; unlocked suggestions still open on focus.
+- Extension: focusing a login field no longer opens the unlock dialog while the vault is sealed. That dialog appears only after clicking the Talos field icon; unlocked suggestions still open on focus. A late answer to an earlier focus no longer closes the box the icon just opened. Covered by `node --test talos-extension/tests/` in CI.
 
 ## [1.2.7] - 2026-12-11
 

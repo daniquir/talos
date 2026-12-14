@@ -50,3 +50,7 @@ jobs:
       - name: Test talos-web UI
         run: |
           node --test talos-web/tests/*.test.mjs
+
+      - name: Test talos-extension
+        run: |
+          node --test talos-extension/tests/*.test.mjs
