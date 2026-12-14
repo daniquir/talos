@@ -236,10 +236,13 @@ function findFillableInputs(root = document) {
 function classifyCredentialForm(scope = document) {
   const inputs = queryInputs(scope, "input").filter((el) => isVisible(el));
   const passwords = inputs.filter((el) => el.type === "password" && !isOtpOrPinBox(el));
-  const currentPasswords = passwords.filter((el) => {
-    const ac = (el.autocomplete || "").toLowerCase();
-    return ac !== "new-password" && !/new.?pass|confirm|repeat|current.?pass.?change|reset/.test(fieldHints(el));
-  });
+  const isConfirm = (el) => /confirm|repeat|retype|again/.test(fieldHints(el));
+  const isNew = (el) => (el.autocomplete || "").toLowerCase() === "new-password"
+    || /new.?pass|current.?pass.?change|reset/.test(fieldHints(el));
+  const currentPasswords = passwords.filter((el) => !isNew(el) && !isConfirm(el));
+  // Change-password / sign-up: the credential to keep is the new password,
+  // never the old one (otherwise the stored entry looks "unchanged").
+  const newPasswords = passwords.filter((el) => isNew(el) && !isConfirm(el));
   const usernames = inputs.filter((el) => isUsernameLike(el, passwords.length > 0));
   const tokenField = inputs.find((el) => {
     if (!["text", "password", "url"].includes((el.type || "text").toLowerCase())) return false;
@@ -250,6 +253,13 @@ function classifyCredentialForm(scope = document) {
   });
 
   if (tokenField && !usernames.length) return { kind: "token", secretField: tokenField, userField: null };
+  if (newPasswords.length && (usernames.length || currentPasswords.length)) {
+    return {
+      kind: usernames.length ? "user_pass" : "password",
+      secretField: newPasswords[0],
+      userField: usernames[0] || null,
+    };
+  }
   if (currentPasswords.length && usernames.length) {
     return { kind: "user_pass", secretField: currentPasswords[currentPasswords.length - 1], userField: usernames[0] };
   }
