@@ -1,8 +1,8 @@
 //! Per-user GPG home + passphrase map + optional KEK wrapping (convenience custody).
 
 use aes_gcm::{
-    Aes256Gcm, Nonce,
     aead::{Aead, KeyInit},
+    Aes256Gcm, Nonce,
 };
 use once_cell::sync::Lazy;
 use sha2::{Digest, Sha256};
@@ -50,10 +50,7 @@ pub static OPERATOR_KEK: Lazy<Mutex<Option<[u8; 32]>>> = Lazy::new(|| Mutex::new
 
 pub fn multiuser_enabled() -> bool {
     matches!(
-        env::var("MULTIUSER")
-            .unwrap_or_else(|_| "true".to_string())
-            .to_lowercase()
-            .as_str(),
+        env::var("MULTIUSER").unwrap_or_else(|_| "true".to_string()).to_lowercase().as_str(),
         "1" | "true" | "yes"
     )
 }
@@ -152,7 +149,10 @@ pub fn operator_unseal(kek_passphrase: &str) -> Result<(), String> {
 }
 
 pub fn operator_sealed() -> bool {
-    OPERATOR_KEK.lock().map(|g| g.is_none()).unwrap_or(true)
+    OPERATOR_KEK
+        .lock()
+        .map(|g| g.is_none())
+        .unwrap_or(true)
 }
 
 pub fn wrap_and_store_passphrase(user_sub: &str, passphrase: &[u8]) -> Result<(), String> {

@@ -1051,6 +1051,7 @@ pub async fn unlock_bunker(headers: HeaderMap, Json(req): Json<UnlockRequest>) -
             result
         },
         _ => {
+            seal_after_failed_unlock(&client, &bunker_url, &shared_secret, user_ref).await;
             return (StatusCode::UNAUTHORIZED, Json(json!({"error": "Key rejected (Encryption failed)"})));
         }
     };
@@ -1066,7 +1067,10 @@ pub async fn unlock_bunker(headers: HeaderMap, Json(req): Json<UnlockRequest>) -
             let data: serde_json::Value = res.json().await.unwrap_or_default();
             data["result"].as_str().unwrap_or("").to_string()
         },
-        _ => return (StatusCode::UNAUTHORIZED, Json(json!({"error": "Key rejected (Decryption failed)"}))),
+        _ => {
+            seal_after_failed_unlock(&client, &bunker_url, &shared_secret, user_ref).await;
+            return (StatusCode::UNAUTHORIZED, Json(json!({"error": "Key rejected (Decryption failed)"})));
+        }
     };
 
     if decrypted.trim() == test_payload {
@@ -1075,8 +1079,20 @@ pub async fn unlock_bunker(headers: HeaderMap, Json(req): Json<UnlockRequest>) -
         refresh_url_index_after_unlock(headers).await;
         (StatusCode::OK, Json(json!({"status": "unlocked"})))
     } else {
+        seal_after_failed_unlock(&client, &bunker_url, &shared_secret, user_ref).await;
         (StatusCode::UNAUTHORIZED, Json(json!({"error": "Invalid Master Key"})))
     }
+}
+
+/// The bunker stores the passphrase on `unlock` *before* the canary check. If the canary
+/// fails, drop that wrong passphrase again: otherwise the vault reports UNSEALED with a key
+/// that cannot decrypt (and an already-open vault would lose its good key until re-unlock).
+async fn seal_after_failed_unlock(client: &reqwest::Client, bunker_url: &str, shared_secret: &str, user_ref: Option<&str>) {
+    let _ = client.post(format!("{}/process", bunker_url))
+        .header("X-Talos-Auth", shared_secret)
+        .json(&bunker_task("seal", String::new(), user_ref))
+        .send().await;
+    log_audit_event("vault_unlock", "failed", "wrong passphrase; vault sealed again");
 }
 
 fn commit_changes(store_path: &str, msg: &str) {
@@ -1297,6 +1313,53 @@ mod seal_tests {
             .mount(&bunker)
             .await;
         assert_eq!(seal_status(signed_headers("user-1")).await, StatusCode::BAD_GATEWAY);
+    }
+
+    #[tokio::test]
+    async fn wrong_passphrase_seals_the_vault_again() {
+        let _g = ENV_LOCK.lock().await;
+        let bunker = MockServer::start().await;
+        set_env(&bunker.uri());
+        Mock::given(method("POST")).and(body_partial_json(json!({"mode": "unlock"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"result": "VAULT_UNSEALED"})))
+            .mount(&bunker).await;
+        Mock::given(method("POST")).and(body_partial_json(json!({"mode": "encrypt"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"result": "ARMOR"})))
+            .mount(&bunker).await;
+        // Wrong passphrase: gpg cannot decrypt the canary.
+        Mock::given(method("POST")).and(body_partial_json(json!({"mode": "decrypt"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"result": "ERROR_DECRYPT"})))
+            .mount(&bunker).await;
+        Mock::given(method("POST")).and(body_partial_json(json!({"mode": "seal", "user_sub": "user-1"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"result": "VAULT_SEALED"})))
+            .expect(1)
+            .mount(&bunker).await;
+        let res = unlock_bunker(signed_headers("user-1"), Json(UnlockRequest { key: "wrong".into(), user_sub: None }))
+            .await.into_response();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn right_passphrase_does_not_seal() {
+        let _g = ENV_LOCK.lock().await;
+        let bunker = MockServer::start().await;
+        set_env(&bunker.uri());
+        unsafe { env::set_var("PASSWORD_STORE_DIR", std::env::temp_dir().join("talos-seal-test")) };
+        Mock::given(method("POST")).and(body_partial_json(json!({"mode": "unlock"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"result": "VAULT_UNSEALED"})))
+            .mount(&bunker).await;
+        Mock::given(method("POST")).and(body_partial_json(json!({"mode": "encrypt"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"result": "ARMOR"})))
+            .mount(&bunker).await;
+        Mock::given(method("POST")).and(body_partial_json(json!({"mode": "decrypt"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"result": "TALOS_VERIFY_SEQ"})))
+            .mount(&bunker).await;
+        Mock::given(method("POST")).and(body_partial_json(json!({"mode": "seal"})))
+            .respond_with(ResponseTemplate::new(200)).expect(0).mount(&bunker).await;
+        Mock::given(method("POST")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"result": "OK"}))).mount(&bunker).await;
+        let res = unlock_bunker(signed_headers("user-1"), Json(UnlockRequest { key: "right".into(), user_sub: None }))
+            .await.into_response();
+        assert_eq!(res.status(), StatusCode::OK);
     }
 
     #[tokio::test]
