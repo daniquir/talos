@@ -521,11 +521,14 @@ async function handleMessage(message, sender) {
       const username = String(message.username || "").trim();
       const password = String(message.password || "");
       const url = String(message.url || "").trim();
+      const credentialKind = ["user_pass", "password", "token"].includes(message.credentialKind)
+        ? message.credentialKind
+        : "user_pass";
       if (!host) throw new Error("host required");
       if (await isCaptureNeverHost(host)) {
         return { kind: "ignored", reason: "never" };
       }
-      if (!username) {
+      if (!username && credentialKind === "user_pass") {
         return { kind: "need_username", unlocked: await ensureSession() };
       }
       const { serverUrl } = await getConfig();
@@ -533,7 +536,7 @@ async function handleMessage(message, sender) {
       await ensureSession();
       const data = await matchForHost(host);
       const matches = data.matches || [];
-      const want = normalizeUsername(username);
+      const want = normalizeUsername(username || (credentialKind === "token" ? `token@${host}` : `password@${host}`));
       const hit = matches.find(
         (m) => m.username && normalizeUsername(m.username) === want
       );
@@ -570,7 +573,7 @@ async function handleMessage(message, sender) {
       }
       return {
         kind: "save",
-        username,
+        username: username || want,
         unlocked: memoryUnlocked(),
         hostMatchCount: matches.length,
       };
@@ -591,6 +594,9 @@ async function handleMessage(message, sender) {
       const payload = {
         username: String(message.username || "").trim(),
         password,
+        credentialKind: ["user_pass", "password", "token"].includes(message.credentialKind)
+          ? message.credentialKind
+          : "user_pass",
         url: String(message.url || "").trim(),
         host: String(message.host || "").trim(),
         at: Date.now(),
