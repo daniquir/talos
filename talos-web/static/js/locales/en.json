@@ -172,5 +172,22 @@
   "ext_saving": "Saving…",
   "ext_saved_path": "Saved {path}.",
   "btn_oidc_login": "Sign in with Keycloak",
-  "login_oidc_hint": "Enter your passphrase to unlock the vault"
+  "login_oidc_hint": "Enter your passphrase to unlock the vault",
+  "btn_devices": "Devices",
+  "btn_seal": "Seal",
+  "seal_hint": "Seal the vault now (passphrase or trusted device needed again)",
+  "seal_confirm": "Seal your vault now? You will need the passphrase (or a trusted device) to unlock it again.",
+  "trust_device": "Trust this device",
+  "trust_days": "{n} days",
+  "trust_device_hint": "Only on a device you control. After Keycloak it unlocks without the passphrase until it expires. Revoke it any time from Devices.",
+  "devices_title": "Trusted devices",
+  "devices_lede": "These browsers unlock your vault after Keycloak without the passphrase until they expire.",
+  "devices_empty": "No trusted devices.",
+  "devices_this": "this device",
+  "devices_meta": "Expires {expires} · last used {used}",
+  "devices_revoke": "Revoke",
+  "devices_revoke_all": "Revoke all",
+  "devices_revoke_confirm": "Revoke \"{label}\"? It will ask for the passphrase again.",
+  "devices_revoke_all_confirm": "Revoke every trusted device? All of them will ask for the passphrase again.",
+  "devices_revoked": "Device revoked"
 }

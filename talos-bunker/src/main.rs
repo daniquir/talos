@@ -29,6 +29,11 @@ async fn main() {
         env::var("TALOS_CUSTODY_MODE").unwrap_or_else(|_| "strict".into())
     );
 
+    match crate::user_vault::unlock_ttl() {
+        Some(ttl) => println!(" [BUNKER] Unlock TTL: {}s (vaults re-seal on their own)", ttl.as_secs()),
+        None => println!(" [BUNKER] Unlock TTL: none (vaults stay unlocked until seal/restart)"),
+    }
+
     // Ensure SHARED_SECRET is set for authentication
     let shared_secret = env::var("SHARED_SECRET").unwrap_or_else(|_| {
         println!("⚠️  WARNING: SHARED_SECRET not set, using default (INSECURE!)");

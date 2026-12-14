@@ -225,7 +225,7 @@ export const UI = {
             this.elements.authIcon.classList.replace('text-zinc-500', 'text-yellow-500');
             this.elements.authText.innerText = t('auth_diplomatic');
             this.elements.authText.classList.replace('text-zinc-500', 'text-yellow-500');
-        } else if (method === 'oidc' || method === 'oidc+vault') {
+        } else if (method === 'oidc' || method === 'oidc+vault' || method === 'oidc+device') {
             this.elements.authIcon.setAttribute('data-lucide', 'shield');
             this.elements.authIcon.classList.replace('text-yellow-500', 'text-green-500');
             this.elements.authText.innerText = t('auth_oidc');
@@ -759,6 +759,41 @@ export const UI = {
 
         // @ts-ignore
         lucide.createIcons();
+    },
+
+    openDevicesModal() { document.getElementById('devices-modal').classList.remove('hidden'); },
+    closeDevicesModal() { document.getElementById('devices-modal').classList.add('hidden'); },
+
+    /** Trusted devices list. Text only (labels are user input): no innerHTML with data. */
+    renderDevices(devices, onRevoke) {
+        const list = document.getElementById('devices-list');
+        const empty = document.getElementById('devices-empty');
+        const revokeAll = document.getElementById('btn-revoke-all-devices');
+        list.replaceChildren();
+        empty.classList.toggle('hidden', devices.length > 0);
+        revokeAll.classList.toggle('hidden', devices.length === 0);
+        const fmt = (secs) => (secs ? new Date(secs * 1000).toLocaleString() : '—');
+        devices.forEach((d) => {
+            const li = document.createElement('li');
+            li.className = 'flex items-center justify-between gap-4 border border-zinc-900 p-3';
+            const info = document.createElement('div');
+            const name = document.createElement('div');
+            name.className = 'text-zinc-200 font-bold';
+            name.textContent = d.label + (d.current ? ` · ${t('devices_this')}` : '');
+            const meta = document.createElement('div');
+            meta.className = 'text-zinc-500 text-[0.625rem]';
+            meta.textContent = t('devices_meta', {
+                expires: fmt(d.expires_at),
+                used: fmt(d.last_used_at),
+            });
+            info.append(name, meta);
+            const btn = document.createElement('button');
+            btn.className = 'text-[0.625rem] uppercase text-red-400 hover:text-red-300 shrink-0';
+            btn.textContent = t('devices_revoke');
+            btn.onclick = () => onRevoke(d);
+            li.append(info, btn);
+            list.appendChild(li);
+        });
     },
 
     renderAuditLogs(logs) {

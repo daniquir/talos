@@ -45,6 +45,10 @@ const App = {
         document.getElementById('btn-backup').onclick = () => window.location.href = '/api/backup';
         document.getElementById('btn-restore').onclick = () => document.getElementById('file-restore').click();
         document.getElementById('file-restore').onchange = (e) => this.handleRestore(e);
+        document.getElementById('btn-seal').onclick = () => this.handleSeal();
+        document.getElementById('btn-devices').onclick = () => this.openDevices();
+        document.getElementById('btn-close-devices').onclick = () => UI.closeDevicesModal();
+        document.getElementById('btn-revoke-all-devices').onclick = () => this.revokeDevice(null);
         document.getElementById('btn-logout').onclick = async () => {
             await API.logout();
             window.location.reload();
@@ -141,8 +145,15 @@ const App = {
             } else if (!status.initialized) {
                 this.initSetupMode(status);
             } else if (!status.authenticated) {
+                // Trusted device: skip the passphrase when this browser holds a valid device key.
+                if (status.oidc_enabled && status.oidc_authenticated && status.trusted_device_max_days > 0
+                    && await API.resumeDevice()) {
+                    window.location.replace("/");
+                    return;
+                }
                 this.initLoginMode(status);
             } else {
+                this.showVaultControls(status);
                 UI.setAuthMethod(status.auth_method);
                 this.startSessionTimer();
                 this.loadFiles();
@@ -284,8 +295,80 @@ const App = {
         };
     },
 
+    showVaultControls(status = {}) {
+        if (!status.oidc_enabled) return;
+        document.getElementById('btn-seal')?.classList.remove('hidden');
+        if (status.trusted_device_max_days > 0) {
+            document.getElementById('btn-devices')?.classList.remove('hidden');
+        }
+    },
+
+    async handleSeal() {
+        const ok = await UI.confirm(t('seal_confirm'), { title: t('btn_seal') });
+        if (!ok) return;
+        try {
+            await API.seal();
+            window.location.reload();
+        } catch (e) {
+            UI.showNotification(e.message, 'error');
+        }
+    },
+
+    async openDevices() {
+        try {
+            const data = await API.listDevices();
+            UI.renderDevices(data.devices || [], (d) => this.revokeDevice(d));
+            UI.openDevicesModal();
+        } catch (e) {
+            UI.showNotification(e.message, 'error');
+        }
+    },
+
+    async revokeDevice(device) {
+        const msg = device ? t('devices_revoke_confirm', { label: device.label }) : t('devices_revoke_all_confirm');
+        const ok = await UI.confirm(msg, { title: t('devices_title') });
+        if (!ok) return;
+        try {
+            await API.revokeDevices(device ? device.id : null);
+            UI.showNotification(t('devices_revoked'), 'success');
+            await this.openDevices();
+        } catch (e) {
+            UI.showNotification(e.message, 'error');
+        }
+    },
+
+    /** Short, non-identifying label from the user agent: "Firefox · Linux". */
+    deviceLabel() {
+        const ua = navigator.userAgent || '';
+        const browser = /Firefox\//.test(ua) ? 'Firefox' : /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
+        const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Windows/.test(ua) ? 'Windows' : /Mac OS X/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : '';
+        return os ? `${browser} · ${os}` : browser;
+    },
+
+    setupTrustDevice(status) {
+        const row = document.getElementById('trust-device-row');
+        const hint = document.getElementById('trust-device-hint');
+        const box = document.getElementById('trust-device');
+        const sel = document.getElementById('trust-device-days');
+        const max = status.trusted_device_max_days || 0;
+        const show = !!(status.oidc_enabled && status.oidc_authenticated && max > 0);
+        row?.classList.toggle('hidden', !show);
+        hint?.classList.toggle('hidden', !show);
+        if (!show || !sel || !box) return;
+        const options = [1, 7, 30, 90, 365].filter((d) => d < max).concat([max]);
+        sel.replaceChildren(...options.map((d) => {
+            const o = document.createElement('option');
+            o.value = String(d);
+            o.textContent = t('trust_days', { n: d });
+            return o;
+        }));
+        sel.value = String(options.includes(7) ? 7 : options[0]);
+        box.onchange = () => { sel.disabled = !box.checked; };
+    },
+
     initLoginMode(status = {}) {
         UI.openLoginModal();
+        this.setupTrustDevice(status);
         const oidcBtn = document.getElementById("btn-oidc-login");
         const oidcHint = document.getElementById("login-oidc-hint");
         const keyInput = UI.elements.loginKey;
@@ -331,7 +414,10 @@ const App = {
             keyInput.disabled = true;
 
             try {
-                await API.login(key);
+                const box = document.getElementById('trust-device');
+                const sel = document.getElementById('trust-device-days');
+                const trustDays = box && !box.closest('.hidden') && box.checked ? parseInt(sel.value, 10) || 0 : 0;
+                await API.login(key, trustDays, trustDays ? this.deviceLabel() : '');
                 window.location.href = "/";
             } catch (err) {
                 UI.showNotification(t("notif_access_denied"), "error");

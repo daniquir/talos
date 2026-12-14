@@ -155,15 +155,53 @@ export const API = {
         }
     },
 
-    async login(masterKey) {
+    async login(masterKey, trustDays = 0, deviceLabel = '') {
+        const body = { key: masterKey };
+        if (trustDays > 0) {
+            body.trust_days = trustDays;
+            body.device_label = deviceLabel;
+        }
         const res = await fetch('/api/auth/login', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ key: masterKey })
+            body: JSON.stringify(body)
         });
         if (!res.ok) {
             throw new Error(await this._errorMessage(res, 'Login failed'));
         }
+        return await res.json().catch(() => ({}));
+    },
+
+    /** Unlock with this browser's trusted-device cookie. Resolves true/false. */
+    async resumeDevice() {
+        try {
+            const res = await fetch('/api/auth/device/resume', { method: 'POST' });
+            return res.ok;
+        } catch (_) {
+            return false;
+        }
+    },
+
+    async listDevices() {
+        const res = await fetch('/api/auth/devices');
+        if (!res.ok) throw new Error(await this._errorMessage(res, 'Could not list devices'));
+        return await res.json();
+    },
+
+    /** Revoke one device by id, or all when id is null. */
+    async revokeDevices(id = null) {
+        const res = await fetch('/api/auth/devices/revoke', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(id ? { id } : {})
+        });
+        if (!res.ok) throw new Error(await this._errorMessage(res, 'Revoke failed'));
+        return await res.json();
+    },
+
+    async seal() {
+        const res = await fetch('/api/auth/seal', { method: 'POST' });
+        if (!res.ok) throw new Error(await this._errorMessage(res, 'Seal failed'));
     },
 
     async logout() {

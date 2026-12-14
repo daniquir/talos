@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Web strict custody: optionally trust a browser for 1–365 days (`TALOS_TRUSTED_DEVICE_MAX_DAYS`, default 30; 0 disables). A valid Keycloak session and that browser's HttpOnly device key unlock the vault without re-entering the passphrase. Devices can be listed and revoked individually or all at once.
+- Web: **Seal now** removes the current user's vault key from bunker RAM and locks the web session.
+- Bunker: optional per-user unlock TTL (`TALOS_UNLOCK_TTL_SECS`, default 0 = no expiry); expired keys are zeroized and the vault is sealed again.
+
+### Fixed
+- Storage: a wrong vault passphrase no longer stays in bunker RAM. The bunker stored it before the canary check, so the vault looked `UNSEALED` with a useless key (and an already-open vault lost its good key). Storage now seals the vault again when the check fails.
+
 ## [1.2.7] - 2026-12-11
 
 Patch: `talos-bunker` reports **healthy** in Docker. Deploy **`kandacloud/talos:1.2.7-{web,storage,bunker}`**, bump `TALOS_VERSION=1.2.7` and point the bunker healthcheck at `http://localhost:5000/health` (see `docker-compose.prod.yaml`).

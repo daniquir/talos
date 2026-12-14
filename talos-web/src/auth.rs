@@ -83,6 +83,11 @@ pub fn client_ip(addr: SocketAddr, headers: &HeaderMap) -> IpAddr {
 #[zeroize(drop)]
 pub struct LoginRequest {
     pub key: String,
+    /// Trust this browser for N days (OIDC web unlock only). Absent / 0 = do not trust.
+    #[serde(default)]
+    pub trust_days: Option<u32>,
+    #[serde(default)]
+    pub device_label: Option<String>,
 }
 
 fn check_rate_limit(ip: IpAddr, rate_limiter: &RateLimiter) -> bool {
@@ -133,6 +138,8 @@ pub struct AuthStatus {
     pub vault_unlocked: bool,
     pub user_sub: Option<String>,
     pub is_admin: bool,
+    /// Max days a device may be trusted (0 = feature disabled).
+    pub trusted_device_max_days: u32,
 }
 
 pub async fn get_auth_status(
@@ -193,6 +200,13 @@ pub async fn get_auth_status(
                     && !bunker_status.starts_with("ERROR_GNUPG_HOME")
                     && bunker_status != "ERROR_GPG_NOT_FOUND";
                 let is_bunker_ok = bunker_status != "OFFLINE" && !bunker_status.starts_with("ERROR_");
+                // Bunker re-sealed (TTL, manual seal, restart): this session is locked again.
+                if state.oidc.enabled && vault_unlocked && auth_method.as_deref() != Some("token") && bunker_status == "SEALED" {
+                    session.insert("vault_unlocked", false).await.ok();
+                    session.insert("authenticated", false).await.ok();
+                    vault_unlocked = false;
+                    authenticated = false;
+                }
                 (is_initialized, is_bunker_ok || bunker_status == "UNINITIALIZED")
             } else {
                 (false, false)
@@ -216,6 +230,7 @@ pub async fn get_auth_status(
         vault_unlocked,
         user_sub,
         is_admin,
+        trusted_device_max_days: if state.oidc.enabled { crate::trusted_devices::max_days() } else { 0 },
     })
 }
 
@@ -306,11 +321,11 @@ pub async fn login(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Json(payload): Json<LoginRequest>,
-) -> impl IntoResponse {
+) -> Response {
     let ip = client_ip(addr, &headers);
     if !check_rate_limit(ip, &state.rate_limiter) {
         log_audit(&state, &session, Some(ip), headers.get(header::USER_AGENT), "LOGIN_RATE_LIMITED", "system").await;
-        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": "Too many login attempts. Please wait 60 seconds."})));
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": "Too many login attempts. Please wait 60 seconds."}))).into_response();
     }
 
     let ua_header = headers.get(header::USER_AGENT);
@@ -319,7 +334,7 @@ pub async fn login(
     if state.oidc.enabled {
         let oidc_ok: bool = session.get("oidc_authenticated").await.unwrap_or_default().unwrap_or(false);
         if !oidc_ok {
-            return (StatusCode::UNAUTHORIZED, Json(json!({"error": "Sign in with Keycloak first"})));
+            return (StatusCode::UNAUTHORIZED, Json(json!({"error": "Sign in with Keycloak first"}))).into_response();
         }
     }
 
@@ -334,16 +349,187 @@ pub async fn login(
             }
             let csrf_token = generate_csrf_token(&session).await.unwrap_or_default();
             log_audit(&state, &session, Some(ip), ua_header, "LOGIN_SUCCESS", user_sub.as_deref().unwrap_or("system")).await;
-            (StatusCode::OK, Json(json!({
+
+            // Optional: trust this browser (OIDC per-user vaults only).
+            let mut set_cookie = None;
+            let mut trusted = false;
+            if let (true, Some(days), Some(sub)) = (state.oidc.enabled, payload.trust_days.filter(|d| *d > 0), user_sub.as_deref()) {
+                let label = crate::trusted_devices::clean_label(payload.device_label.as_deref());
+                match crate::trusted_devices::create(&state.pool, sub, &label, days, &payload.key).await {
+                    Ok((cookie, max_age)) => {
+                        set_cookie = Some(crate::trusted_devices::set_cookie_header(&cookie, max_age, cookie_secure()));
+                        trusted = true;
+                        log_audit(&state, &session, Some(ip), ua_header, "DEVICE_TRUSTED", sub).await;
+                    }
+                    Err(e) => eprintln!("[AUTH] trusted device not created: {:?}", e),
+                }
+            }
+            let body = Json(json!({
                 "status": "Logged in",
-                "csrf_token": csrf_token
-            })))
+                "csrf_token": csrf_token,
+                "device_trusted": trusted
+            }));
+            match set_cookie {
+                Some(c) => (StatusCode::OK, [(header::SET_COOKIE, c)], body).into_response(),
+                None => (StatusCode::OK, body).into_response(),
+            }
         }
         Err(_) => {
             log_audit(&state, &session, Some(ip), ua_header, "LOGIN_FAILURE", "system").await;
-            (StatusCode::UNAUTHORIZED, Json(json!({"error": "Invalid Master Key"})))
+            (StatusCode::UNAUTHORIZED, Json(json!({"error": "Invalid Master Key"}))).into_response()
         }
     }
+}
+
+/// Session cookies are `Secure` unless DEBUG; trusted-device cookie follows the same rule.
+fn cookie_secure() -> bool {
+    env::var("DEBUG").unwrap_or_default() != "true"
+}
+
+async fn oidc_identity(session: &Session) -> Option<String> {
+    let oidc_ok: bool = session.get("oidc_authenticated").await.unwrap_or_default().unwrap_or(false);
+    if !oidc_ok {
+        return None;
+    }
+    session.get::<String>("user_sub").await.unwrap_or(None).filter(|s| !s.is_empty())
+}
+
+fn device_cookie(headers: &HeaderMap) -> Option<String> {
+    crate::trusted_devices::cookie_from_header(headers.get(header::COOKIE).and_then(|v| v.to_str().ok()))
+}
+
+/// After Keycloak: unlock with this browser's trusted-device cookie instead of the passphrase.
+/// Called by the SPA (same-site fetch, so the `SameSite=Strict` cookie is sent).
+pub async fn device_resume(
+    State(state): State<AppState>,
+    session: Session,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    use crate::trusted_devices::{clear_cookie_header, resume, DeviceError};
+    let ip = client_ip(addr, &headers);
+    if !state.oidc.enabled {
+        return (StatusCode::NOT_FOUND, Json(json!({"error": "Not available"}))).into_response();
+    }
+    let Some(sub) = oidc_identity(&session).await else {
+        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "Sign in with Keycloak first"}))).into_response();
+    };
+    let Some(cookie) = device_cookie(&headers) else {
+        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "Device not trusted"}))).into_response();
+    };
+    if !check_rate_limit(ip, &state.rate_limiter) {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": "Too many attempts. Please wait 60 seconds."}))).into_response();
+    }
+    let ua_header = headers.get(header::USER_AGENT);
+    let clear = [(header::SET_COOKIE, clear_cookie_header(cookie_secure()))];
+    match resume(&state.pool, &sub, &cookie).await {
+        Ok(passphrase) => match unlock_with_key(&passphrase, Some(&sub)).await {
+            Ok(()) => {
+                session.insert("authenticated", true).await.ok();
+                session.insert("vault_unlocked", true).await.ok();
+                session.insert("auth_method", "oidc+device").await.ok();
+                let csrf_token = generate_csrf_token(&session).await.unwrap_or_default();
+                log_audit(&state, &session, Some(ip), ua_header, "DEVICE_RESUME", &sub).await;
+                (StatusCode::OK, Json(json!({"status": "unlocked", "csrf_token": csrf_token}))).into_response()
+            }
+            Err(_) => {
+                // Passphrase changed since the device was trusted: forget this device.
+                if let Some(id) = crate::trusted_devices::cookie_id(Some(&cookie)) {
+                    let _ = crate::trusted_devices::revoke(&state.pool, &sub, &id).await;
+                }
+                log_audit(&state, &session, Some(ip), ua_header, "DEVICE_RESUME_FAILURE", &sub).await;
+                (StatusCode::UNAUTHORIZED, clear, Json(json!({"error": "Device key no longer valid"}))).into_response()
+            }
+        },
+        // Another user's cookie in this browser: keep it (it is theirs), just ask for the passphrase.
+        Err(DeviceError::WrongUser) => {
+            (StatusCode::UNAUTHORIZED, Json(json!({"error": "Device not trusted"}))).into_response()
+        }
+        Err(e) => {
+            log_audit(&state, &session, Some(ip), ua_header, "DEVICE_RESUME_FAILURE", &sub).await;
+            eprintln!("[AUTH] device resume refused: {:?}", e);
+            (StatusCode::UNAUTHORIZED, clear, Json(json!({"error": "Device not trusted"}))).into_response()
+        }
+    }
+}
+
+pub async fn list_devices(State(state): State<AppState>, session: Session, headers: HeaderMap) -> Response {
+    let Some(sub) = oidc_identity(&session).await else {
+        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "Unauthorized"}))).into_response();
+    };
+    let current = crate::trusted_devices::cookie_id(device_cookie(&headers).as_deref());
+    match crate::trusted_devices::list(&state.pool, &sub, current.as_deref()).await {
+        Ok(devices) => Json(json!({
+            "devices": devices,
+            "max_days": crate::trusted_devices::max_days(),
+        }))
+        .into_response(),
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "Could not list devices"}))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct RevokeDeviceBody {
+    /// Device id, or absent to revoke all of this user's devices.
+    pub id: Option<String>,
+}
+
+pub async fn revoke_devices(
+    State(state): State<AppState>,
+    session: Session,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<RevokeDeviceBody>,
+) -> Response {
+    let Some(sub) = oidc_identity(&session).await else {
+        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "Unauthorized"}))).into_response();
+    };
+    let ip = client_ip(addr, &headers);
+    let current = crate::trusted_devices::cookie_id(device_cookie(&headers).as_deref());
+    let (revoked, clears_current) = match body.id.as_deref() {
+        Some(id) => match crate::trusted_devices::revoke(&state.pool, &sub, id).await {
+            Ok(true) => (1, current.as_deref() == Some(id)),
+            Ok(false) => return (StatusCode::NOT_FOUND, Json(json!({"error": "Device not found"}))).into_response(),
+            Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "Revoke failed"}))).into_response(),
+        },
+        None => match crate::trusted_devices::revoke_all(&state.pool, &sub).await {
+            Ok(n) => (n, true),
+            Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "Revoke failed"}))).into_response(),
+        },
+    };
+    log_audit(&state, &session, Some(ip), headers.get(header::USER_AGENT), "DEVICE_REVOKED", &sub).await;
+    let body = Json(json!({"status": "revoked", "revoked": revoked}));
+    if clears_current {
+        let clear = [(header::SET_COOKIE, crate::trusted_devices::clear_cookie_header(cookie_secure()))];
+        (StatusCode::OK, clear, body).into_response()
+    } else {
+        (StatusCode::OK, body).into_response()
+    }
+}
+
+/// "Seal now": drop this user's passphrase from bunker RAM and lock the session.
+pub async fn seal_vault(
+    State(state): State<AppState>,
+    session: Session,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let user_sub: Option<String> = session.get("user_sub").await.unwrap_or(None);
+    let client = reqwest::Client::new();
+    let storage_url = env::var("STORAGE_URL").unwrap_or_else(|_| "http://talos-storage:4000".to_string());
+    let mut req = client.post(format!("{}/api/seal", storage_url));
+    for (k, v) in user_headers(user_sub.as_deref()) {
+        req = req.header(k, v);
+    }
+    let ok = matches!(req.send().await, Ok(r) if r.status().is_success());
+    if !ok {
+        return (StatusCode::BAD_GATEWAY, Json(json!({"error": "Seal failed"}))).into_response();
+    }
+    session.insert("vault_unlocked", false).await.ok();
+    session.insert("authenticated", false).await.ok();
+    let ip = client_ip(addr, &headers);
+    log_audit(&state, &session, Some(ip), headers.get(header::USER_AGENT), "VAULT_SEALED", user_sub.as_deref().unwrap_or("system")).await;
+    (StatusCode::OK, Json(json!({"status": "sealed"}))).into_response()
 }
 
 pub async fn issue_token(

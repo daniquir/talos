@@ -172,5 +172,22 @@
   "ext_saving": "Guardando…",
   "ext_saved_path": "Guardado {path}.",
   "btn_oidc_login": "Entrar con Keycloak",
-  "login_oidc_hint": "Introduce la passphrase para desbloquear el vault"
+  "login_oidc_hint": "Introduce la passphrase para desbloquear el vault",
+  "btn_devices": "Equipos",
+  "btn_seal": "Sellar",
+  "seal_hint": "Sellar el vault ahora (hará falta la passphrase o un equipo confiable)",
+  "seal_confirm": "¿Sellar tu vault ahora? Para volver a abrirlo necesitarás la passphrase (o un equipo confiable).",
+  "trust_device": "Confiar en este equipo",
+  "trust_days": "{n} días",
+  "trust_device_hint": "Solo en un equipo tuyo. Tras Keycloak desbloquea sin passphrase hasta que caduque. Puedes revocarlo cuando quieras desde Equipos.",
+  "devices_title": "Equipos confiables",
+  "devices_lede": "Estos navegadores desbloquean tu vault tras Keycloak sin passphrase hasta que caducan.",
+  "devices_empty": "No hay equipos confiables.",
+  "devices_this": "este equipo",
+  "devices_meta": "Caduca {expires} · último uso {used}",
+  "devices_revoke": "Revocar",
+  "devices_revoke_all": "Revocar todos",
+  "devices_revoke_confirm": "¿Revocar «{label}»? Volverá a pedir la passphrase.",
+  "devices_revoke_all_confirm": "¿Revocar todos los equipos confiables? Todos volverán a pedir la passphrase.",
+  "devices_revoked": "Equipo revocado"
 }

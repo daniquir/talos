@@ -8,7 +8,7 @@ mod user_ctx;
 use axum::{routing::{get, post}, Router};
 use std::env;
 use tower_http::limit::RequestBodyLimitLayer;
-use crate::handlers::{list_tree, decrypt_secret, encrypt_and_save, delete_entry, storage_health_check, download_backup, restore_backup, create_category, rename_category, unlock_bunker, initialize_bunker, import_bunker_key, backup_bunker_key, match_secrets, rebuild_url_index, operator_unseal, operator_status, unlock_wrapped};
+use crate::handlers::{list_tree, decrypt_secret, encrypt_and_save, delete_entry, storage_health_check, download_backup, restore_backup, create_category, rename_category, unlock_bunker, initialize_bunker, import_bunker_key, backup_bunker_key, match_secrets, rebuild_url_index, operator_unseal, operator_status, unlock_wrapped, seal_bunker};
 use crate::init::init_storage;
 
 #[tokio::main]
@@ -50,6 +50,7 @@ async fn main() {
         .route("/api/backup/key", get(backup_bunker_key))
         .route("/api/unlock", post(unlock_bunker))
         .route("/api/unlock/wrapped", post(unlock_wrapped))
+        .route("/api/seal", post(seal_bunker))
         .route("/api/operator/unseal", post(operator_unseal))
         .route("/api/operator/status", get(operator_status))
         .route("/api/health", get(storage_health_check))
