@@ -407,6 +407,11 @@ export const UI = {
      * - whitespace-separated tokens (Vault shares, etc.) when every part looks like a token
      * - otherwise a single value (passphrases with spaces stay intact)
      */
+    /** True when a decrypted secret is a multi-value list the card keeps expanded. */
+    keepsDecryptedValues(secret) {
+        return this.splitSecretValues(secret).length > 1;
+    },
+
     splitSecretValues(secret) {
         if (!secret) return [];
         const trimmed = secret.trim();
@@ -542,13 +547,69 @@ export const UI = {
         passValue.className = 'text-zinc-300 font-bold leading-relaxed min-w-0 flex-1';
         passValue.innerText = '••••••••••••';
 
+        let cachedSecret = null;
+        let multiValue = false;
         const fetchSecret = async () => {
+            if (cachedSecret !== null) return cachedSecret;
             const fullData = await API.decrypt(path, true);
             const text = typeof fullData === 'string' ? fullData : String(fullData ?? '');
-            return text.split('\n')[0];
+            const secret = text.split('\n')[0];
+            // Only a multi-value list stays in memory (it stays expanded with
+            // per-value controls). A single value is decrypted on every reveal.
+            if (this.keepsDecryptedValues(secret)) cachedSecret = secret;
+            return secret;
+        };
+
+        const renderMaskedValues = (secret) => {
+            const values = this.splitSecretValues(secret);
+            multiValue = values.length > 1;
+            passValue.innerHTML = '';
+            passValue.className = 'text-zinc-300 font-bold space-y-2 min-w-0 flex-1';
+            values.forEach((val, i) => {
+                const item = document.createElement('div');
+                item.className = 'flex items-start gap-2';
+                const idx = document.createElement('span');
+                idx.className = 'text-zinc-600 text-[0.625rem] w-4 shrink-0 pt-1';
+                idx.innerText = String(i + 1);
+                const textEl = document.createElement('span');
+                textEl.className = 'break-all font-mono text-sm min-w-0 flex-1';
+                textEl.innerText = '••••••••••••';
+                let visible = false;
+                let timer = null;
+                const showOne = makeActionBtn('eye', t('reveal_value'), (e) => {
+                    e.stopPropagation();
+                    visible = !visible;
+                    textEl.innerText = visible ? val : '••••••••••••';
+                    showOne.setAttribute('aria-pressed', String(visible));
+                    if (timer) clearTimeout(timer);
+                    if (visible) {
+                        timer = setTimeout(() => {
+                            visible = false;
+                            textEl.innerText = '••••••••••••';
+                            showOne.setAttribute('aria-pressed', 'false');
+                        }, 1500);
+                    }
+                });
+                showOne.setAttribute('aria-pressed', 'false');
+                const copyOne = makeActionBtn('copy', t('copy_value'), async (e) => {
+                    e.stopPropagation();
+                    await navigator.clipboard.writeText(val);
+                    flashOk(copyOne, 'copy');
+                });
+                item.appendChild(idx);
+                item.appendChild(showOne);
+                item.appendChild(copyOne);
+                item.appendChild(textEl);
+                passValue.appendChild(item);
+            });
+            lucide.createIcons();
         };
 
         const maskPassword = () => {
+            if (multiValue && cachedSecret !== null) {
+                renderMaskedValues(cachedSecret);
+                return;
+            }
             passValue.className = 'text-zinc-300 font-bold leading-relaxed min-w-0 flex-1';
             passValue.innerText = '••••••••••••';
         };
@@ -564,33 +625,14 @@ export const UI = {
                 return;
             }
             const values = this.splitSecretValues(secret);
-            passValue.innerHTML = '';
-            if (values.length <= 1) {
-                passValue.className = 'text-zinc-300 font-bold break-all whitespace-pre-wrap leading-relaxed min-w-0 flex-1';
-                passValue.innerText = secret || '';
+            multiValue = values.length > 1;
+            if (multiValue) {
+                renderMaskedValues(secret);
                 return;
             }
-            passValue.className = 'text-zinc-300 font-bold space-y-2 min-w-0 flex-1';
-            values.forEach((val, i) => {
-                const item = document.createElement('div');
-                item.className = 'flex items-start gap-2';
-                const idx = document.createElement('span');
-                idx.className = 'text-zinc-600 text-[0.625rem] w-4 shrink-0 pt-1';
-                idx.innerText = String(i + 1);
-                const textEl = document.createElement('span');
-                textEl.className = 'break-all font-mono text-sm min-w-0 flex-1';
-                textEl.innerText = val;
-                const copyOne = makeActionBtn('copy', t('copy_all'), async (e) => {
-                    e.stopPropagation();
-                    await navigator.clipboard.writeText(val);
-                    flashOk(copyOne, 'copy');
-                });
-                item.appendChild(idx);
-                item.appendChild(copyOne);
-                item.appendChild(textEl);
-                passValue.appendChild(item);
-            });
-            lucide.createIcons();
+            passValue.innerHTML = '';
+            passValue.className = 'text-zinc-300 font-bold break-all whitespace-pre-wrap leading-relaxed min-w-0 flex-1';
+            passValue.innerText = secret || '';
         };
 
         // Reveal UX:
@@ -646,7 +688,7 @@ export const UI = {
             clearAutoHide();
             autoHideTimer = setTimeout(() => {
                 autoHideTimer = null;
-                if (revealed && !pressed) hidePassword();
+                if (revealed && !pressed && !multiValue) hidePassword();
             }, AUTO_HIDE_MS);
         };
 
@@ -678,7 +720,7 @@ export const UI = {
                 renderRevealed(secret);
                 revealed = true;
                 setEyeRevealing();
-                if (!pressed || !hideOnRelease) scheduleAutoHide();
+                if (!multiValue && (!pressed || !hideOnRelease)) scheduleAutoHide();
             } catch (err) {
                 if (seq !== revealSeq) return;
                 loading = false;
@@ -707,7 +749,7 @@ export const UI = {
                     hidePassword();
                 } else {
                     hideOnRelease = false;
-                    scheduleAutoHide();
+                    if (!multiValue) scheduleAutoHide();
                 }
             }
         };

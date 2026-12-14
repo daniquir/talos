@@ -46,3 +46,7 @@ jobs:
         working-directory: ./talos-bunker
         run: |
           cargo test --verbose
+
+      - name: Test talos-web UI
+        run: |
+          node --test talos-web/tests/*.test.mjs
